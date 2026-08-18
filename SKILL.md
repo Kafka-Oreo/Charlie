@@ -7,11 +7,20 @@ description: 专治午后量化诱多与莫名跳水的日内冲高回落风险�
 
 ## 任务目标
 - 本 Skill 用于: 对个股日内冲高回落风险进行结构化评分与预警，专治午后量化诱多、机构暗度出货、护盘资金反手砸盘
-- 核心能力: 六大维度基础评分(0-10分) + 三项高阶隐性加成(0-3分) + 红黄牌信号灯
+- 核心能力: 六大维度基础评分(0-10分) + 三项高阶隐性加成(0-3分) + 红黄牌信号灯 + 评分脚本自动计算
 - 触发条件: 用户提供个股盘中数据并要求判断冲高回落风险、午后跳水概率、分时结构复盘
 
 ## 重要声明
 仅交易情景推演、技术结构复盘，不构成任何投资建议。数据来源为万得、同花顺Level-2、东方财富、通达信。所有判定以盘中实时切片数据为准。
+
+## 安装与调用
+
+用户可通过以下方式快速调用本 Skill:
+- "帮我安装这个 skill: https://github.com/Kafka-Oreo/Charlie"
+- "加载日内冲高回落风险判别技能"
+- "给我冲高回落风险判别的输入模板"
+
+收到上述指令后，读取本 SKILL.md 启动工作流。
 
 ## 操作步骤
 
@@ -65,8 +74,30 @@ IF股指期货：升水/贴水，贴水是否扩大：是/否
 抗跌同期，主力/机构资金是否净流出：是/否
 ```
 
-### 步骤2: 逐维度评分
-读取 [references/scoring-rules.md](references/scoring-rules.md) 获取完整评分细则。对六大基础维度逐项打分，再评估三项高阶隐性加成。
+### 步骤2: 构造JSON并调用评分脚本
+
+将用户输入解析为JSON格式，写入临时文件，调用评分脚本计算得分。
+
+JSON字段映射规则:
+- `d1`: 维度1各布尔字段(touching_pressure/bias_overbought/frequent_upper_shadow/rsi_overbought/macd_divergence_60m/shrinking_volume_spike/volume_stagnation/price_volume_double_divergence/chip_trapped_position/chip_trapped_shrinking_volume)
+- `d2`: 维度2(japan_kospi_pullback/us_mapping_weak/a50_weak/rmb_depreciation)
+- `d3`: 维度3(spike_explosive_outflow/institution_retail_reversal/stock_red_sector_outflow/northbound_passive/structural_deterioration)
+- `d4`: 维度4(stock_strong_core_weak/high_elastic_pullback/collective_upper_shadow/sector_break_rate_high/sector_severe_divergence)
+- `d5`: 维度5(positive_realized/consensus_overheat/negative_rumor)
+- `d6`: 维度6(if_discount_expanding/gc001_high/style_rotation/etf_discount_expanding)
+- `d7`: 维度7(resistant_to_drop/resistant_capital_outflow)
+
+调用脚本:
+```bash
+python scripts/calculate_score.py --input /tmp/score_input.json
+```
+
+脚本输出JSON包含: 各维度得分明细、基础分、加成、总分、信号灯、超级高危组合命中数、风险等级。
+
+### 步骤3: 读取评分细则辅助解读
+读取 [references/scoring-rules.md](references/scoring-rules.md) 获取完整评分细则，结合脚本输出进行逐维度解读。若需参考实战案例，读取 [references/case-studies.md](references/case-studies.md)。
+
+### 步骤4: 按固定格式输出分析报告
 
 评分体系概览:
 
@@ -84,20 +115,17 @@ IF股指期货：升水/贴水，贴水是否扩大：是/否
 
 总分 = min(基础分之和 + 加成之和, 10)
 
-### 步骤3: 判定信号灯
+## 分数释义
+- <=5分: 冲高回落概率低，承接健康，无午后跳水风险
+- \>5分: 冲高回落概率偏高，需分批止盈、禁止追高
+- \>7分(含高阶加成): 极危形态，尾盘/下午暴力跳水概率>75%
+
+## 信号灯判定
 - 绿灯: 无高危信号，走势良性
 - 黄牌(1张): 存在结构性隐患，冲高需减仓
 - 红牌(>=2张高危信号): 触发量化出货模型，午后必防跳水
 
 高危信号来源: 维度3资金切片高危、高阶加成2逆势补跌、维度5吹票高潮+利好兑现、维度1双重顶背离+套牢盘叠加。满足2条以上即为红牌。
-
-### 步骤4: 按固定格式输出分析报告
-
-## 分数释义
-- <=5分: 冲高回落概率低，承接健康，无午后跳水风险
-- \>5分: 冲高回落概率偏高，需分批止盈、禁止追高
-- \>7分(含高阶加成): 极危形态，尾盘/下午暴力跳水概率>75%
-- 分数越高，日内诱多兑现、午后砸盘概率越大
 
 ## 输出格式
 
@@ -132,25 +160,30 @@ IF股指期货：升水/贴水，贴水是否扩大：是/否
 
 ### 示例1: 高危形态(红牌)
 - 场景/输入: 某芯片股早盘缩量脉冲拉升5%，触碰60日前高压力位，量价顶背离，冲高切片主力净流出占全日60%，板块中军走弱，小作文吹票高潮
-- 预期产出: 总分8.5/10，红牌，逐维度解析诱多结构，核心总结指出量化脉冲出货+套牢盘触发，盯盘要点包括"若14:00前跌破分时均线立即止盈"
+- 处理: 构造JSON -> 调用 `python scripts/calculate_score.py --input data.json` -> 脚本输出总分8.5/10、红牌 -> 结合评分细则生成逐维度解析
+- 预期产出: 红牌，逐维度解析诱多结构，核心总结指出量化脉冲出货+套牢盘触发
 - 关键要点: 重点标注切片资金流出占比、套牢位缩量拉升的致命组合
 
 ### 示例2: 良性走势(绿灯)
 - 场景/输入: 某PCB股放量突破压力位，MACD正常，板块中军集体强势，资金持续净流入，无过热舆情
-- 预期产出: 总分2.5/10，绿灯，逐维度解析承接健康，核心总结指出良性放量突破结构
-- 关键要点: 强调量价配合良好、板块共振向上
+- 处理: 脚本输出总分0.5/10、绿灯 -> 生成良性结构分析
+- 预期产出: 绿灯，量价配合良好、板块共振向上
 
 ### 示例3: 结构性隐患(黄牌)
-- 场景/输入: 某5G股涨幅3%，RSI偏高但未超买，板块分化严重(中军强、高标回落)，IF贴水扩大，ETF折价
-- 预期产出: 总分5.5/10，黄牌，逐维度解析分化隐患，核心总结指出板块分化+对冲信号预警
-- 关键要点: 板块分化是核心矛盾，ETF折价是机构撤离信号
+- 场景/输入: 某5G股涨幅3%，RSI偏高但未超买，板块分化严重，IF贴水扩大，ETF折价
+- 处理: 脚本输出总分6.0/10、黄牌 -> 结合案例库中类似场景生成分析
+- 预期产出: 黄牌，板块分化是核心矛盾，ETF折价是机构撤离信号
 
 ## 资源索引
-- 参考: 见 [references/scoring-rules.md](references/scoring-rules.md)(何时读取: 评分时必须读取完整评分细则，包含六大维度逐项得分规则与三项高阶加成判定条件)
+- 脚本: 见 [scripts/calculate_score.py](scripts/calculate_score.py)(用途: 接收JSON输入自动计算各维度得分、总分、信号灯、超级高危组合; 参数: `--input <json文件>` 或 `--stdin`)
+- 参考: 见 [references/scoring-rules.md](references/scoring-rules.md)(何时读取: 评分时读取完整评分细则，包含六大维度逐项得分规则与三项高阶加成判定条件)
+- 参考: 见 [references/case-studies.md](references/case-studies.md)(何时读取: 需要参考实战案例对标当前场景时读取，含红牌/绿灯/黄牌三种典型场景完整复盘)
 
 ## 注意事项
 - 所有评分以用户提供的盘中实时数据为准，不自行假设数据
+- 优先使用评分脚本确保计算一致性，再结合评分细则进行人工解读
 - 严格遵循评分细则中的得分规则，避免主观偏差
 - 若用户未提供某项数据，标注"数据缺失"并说明该项无法评分
 - 本报告仅为技术推演，不构成投资建议，每次输出必须附带风险声明
 - 分数越高代表风险越大，>7分必须明确警告极危形态
+- 遇到与案例库中相似的场景时，参考案例的解读思路但基于实际数据独立评分
