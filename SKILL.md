@@ -1,13 +1,13 @@
 ---
 name: intraday-pullback-risk
-description: 专治午后量化诱多与莫名跳水的日内冲高回落风险判别系统，含六大维度基础评分、三项高阶隐性加成与红黄牌信号灯预警机制；当用户需要判断个股日内冲高回落风险、评估午后暴力跳水概率或进行分时走势结构技术复盘与风险预警时使用
+description: 专治午后量化诱多与莫名跳水的日内冲高回落风险判别系统，含六大维度基础评分、三项高阶隐性加成与红黄牌信号灯预警机制，支持Wind万得数据自动填充；当用户需要判断个股日内冲高回落风险、评估午后暴力跳水概率或进行分时走势结构技术复盘与风险预警时使用
 ---
 
 # 日内冲高回落风险判别
 
 ## 任务目标
 - 本 Skill 用于: 对个股日内冲高回落风险进行结构化评分与预警，专治午后量化诱多、机构暗度出货、护盘资金反手砸盘
-- 核心能力: 六大维度基础评分(0-10分) + 三项高阶隐性加成(0-3分) + 红黄牌信号灯 + 评分脚本自动计算
+- 核心能力: 六大维度基础评分(0-10分) + 三项高阶隐性加成(0-3分) + 红黄牌信号灯 + 评分脚本自动计算 + Wind万得数据自动填充
 - 触发条件: 用户提供个股盘中数据并要求判断冲高回落风险、午后跳水概率、分时结构复盘
 
 ## 重要声明
@@ -22,10 +22,33 @@ description: 专治午后量化诱多与莫名跳水的日内冲高回落风险�
 
 收到上述指令后，读取本 SKILL.md 启动工作流。
 
+## Wind数据接入
+
+本 Skill 支持通过万得 AIFin Market 自动拉取盘中数据，免去手动填空。
+
+### 前置条件
+1. 已安装Wind skill: 发送"Read https://aifinmarket.wind.com.cn/skill.md to install Wind financial skills"
+2. 已配置WIND_API_KEY: 从 https://aifinmarket.wind.com.cn/#/user/overview 获取
+3. wind-mcp-skill可正常调用
+
+### 自动填充流程
+当用户仅提供标的名称/代码时(如"帮我分析000001.SZ的冲高回落风险"):
+1. 检查Wind skill是否可用(尝试调用一次轻量取数)
+2. 若可用，读取 [references/wind-data-mapping.md](references/wind-data-mapping.md) 获取字段映射表
+3. 按映射表逐项调用Wind MCP工具拉取数据，自动填充输入模板
+4. 对于Wind无法直接提供的字段(如"小作文热度"、"一致性过热")，结合document_data新闻数据由AI判断
+5. 若Wind不可用或积分不足，回退到用户手动填空模式，并提示用户
+
+### 手动填充流程
+当Wind不可用时，将输入模板提供给用户手动填空。
+
 ## 操作步骤
 
-### 步骤1: 接收用户输入
-将以下输入模板提供给用户，要求其按模板填空后发送。逐项解析每个字段的值。
+### 步骤1: 获取数据(Wind自动 / 用户手动)
+
+**Wind自动模式**: 用户提供标的代码后，按 [references/wind-data-mapping.md](references/wind-data-mapping.md) 中的映射表调用Wind MCP工具拉取数据。
+
+**手动模式**: 将以下模板提供给用户填空:
 
 ```
 标的：________ ｜ 观察时间点：________
@@ -76,16 +99,16 @@ IF股指期货：升水/贴水，贴水是否扩大：是/否
 
 ### 步骤2: 构造JSON并调用评分脚本
 
-将用户输入解析为JSON格式，写入临时文件，调用评分脚本计算得分。
+将数据(无论来自Wind或用户手动)解析为JSON格式，写入临时文件，调用评分脚本。
 
 JSON字段映射规则:
-- `d1`: 维度1各布尔字段(touching_pressure/bias_overbought/frequent_upper_shadow/rsi_overbought/macd_divergence_60m/shrinking_volume_spike/volume_stagnation/price_volume_double_divergence/chip_trapped_position/chip_trapped_shrinking_volume)
-- `d2`: 维度2(japan_kospi_pullback/us_mapping_weak/a50_weak/rmb_depreciation)
-- `d3`: 维度3(spike_explosive_outflow/institution_retail_reversal/stock_red_sector_outflow/northbound_passive/structural_deterioration)
-- `d4`: 维度4(stock_strong_core_weak/high_elastic_pullback/collective_upper_shadow/sector_break_rate_high/sector_severe_divergence)
-- `d5`: 维度5(positive_realized/consensus_overheat/negative_rumor)
-- `d6`: 维度6(if_discount_expanding/gc001_high/style_rotation/etf_discount_expanding)
-- `d7`: 维度7(resistant_to_drop/resistant_capital_outflow)
+- `d1`: touching_pressure/bias_overbought/frequent_upper_shadow/rsi_overbought/macd_divergence_60m/shrinking_volume_spike/volume_stagnation/price_volume_double_divergence/chip_trapped_position/chip_trapped_shrinking_volume
+- `d2`: japan_kospi_pullback/us_mapping_weak/a50_weak/rmb_depreciation
+- `d3`: spike_explosive_outflow/institution_retail_reversal/stock_red_sector_outflow/northbound_passive/structural_deterioration
+- `d4`: stock_strong_core_weak/high_elastic_pullback/collective_upper_shadow/sector_break_rate_high/sector_severe_divergence
+- `d5`: positive_realized/consensus_overheat/negative_rumor
+- `d6`: if_discount_expanding/gc001_high/style_rotation/etf_discount_expanding
+- `d7`: resistant_to_drop/resistant_capital_outflow
 
 调用脚本:
 ```bash
@@ -133,6 +156,7 @@ python scripts/calculate_score.py --input /tmp/score_input.json
 
 ```
 标的：XXX ｜ 分析时间：XXX
+数据来源：Wind万得 / 用户手动输入
 风险声明：仅技术推演，不构成投资建议
 
 【预警信号灯】：绿灯 / 黄牌 / 红牌
@@ -158,32 +182,35 @@ python scripts/calculate_score.py --input /tmp/score_input.json
 
 ## 使用示例
 
-### 示例1: 高危形态(红牌)
-- 场景/输入: 某芯片股早盘缩量脉冲拉升5%，触碰60日前高压力位，量价顶背离，冲高切片主力净流出占全日60%，板块中军走弱，小作文吹票高潮
-- 处理: 构造JSON -> 调用 `python scripts/calculate_score.py --input data.json` -> 脚本输出总分8.5/10、红牌 -> 结合评分细则生成逐维度解析
-- 预期产出: 红牌，逐维度解析诱多结构，核心总结指出量化脉冲出货+套牢盘触发
-- 关键要点: 重点标注切片资金流出占比、套牢位缩量拉升的致命组合
+### 示例1: Wind自动模式(高危红牌)
+- 场景/输入: "帮我分析 002371.SZ 的冲高回落风险"
+- 处理: 检查Wind可用 -> 按映射表调用Wind MCP拉取数据 -> 构造JSON -> 调用评分脚本 -> 输出报告
+- 预期产出: 自动填充所有可量化字段，结合新闻数据判断舆情，生成完整报告
+- 关键要点: 数据来源标注"Wind万得"，分钟级资金流切片是核心
 
-### 示例2: 良性走势(绿灯)
-- 场景/输入: 某PCB股放量突破压力位，MACD正常，板块中军集体强势，资金持续净流入，无过热舆情
+### 示例2: 手动模式(良性绿灯)
+- 场景/输入: 用户手动填入PCB股数据，放量突破，板块集体强势
 - 处理: 脚本输出总分0.5/10、绿灯 -> 生成良性结构分析
 - 预期产出: 绿灯，量价配合良好、板块共振向上
 
-### 示例3: 结构性隐患(黄牌)
-- 场景/输入: 某5G股涨幅3%，RSI偏高但未超买，板块分化严重，IF贴水扩大，ETF折价
-- 处理: 脚本输出总分6.0/10、黄牌 -> 结合案例库中类似场景生成分析
-- 预期产出: 黄牌，板块分化是核心矛盾，ETF折价是机构撤离信号
+### 示例3: Wind半自动模式(黄牌)
+- 场景/输入: "分析 000063.SZ"，Wind拉取了行情和资金数据，但小作文热度需AI判断
+- 处理: Wind自动填充量化字段 + AI判断舆情字段 -> 脚本评分 -> 输出报告
+- 预期产出: 黄牌，板块分化+ETF折价
 
 ## 资源索引
 - 脚本: 见 [scripts/calculate_score.py](scripts/calculate_score.py)(用途: 接收JSON输入自动计算各维度得分、总分、信号灯、超级高危组合; 参数: `--input <json文件>` 或 `--stdin`)
-- 参考: 见 [references/scoring-rules.md](references/scoring-rules.md)(何时读取: 评分时读取完整评分细则，包含六大维度逐项得分规则与三项高阶加成判定条件)
-- 参考: 见 [references/case-studies.md](references/case-studies.md)(何时读取: 需要参考实战案例对标当前场景时读取，含红牌/绿灯/黄牌三种典型场景完整复盘)
+- 参考: 见 [references/scoring-rules.md](references/scoring-rules.md)(何时读取: 评分时读取完整评分细则)
+- 参考: 见 [references/case-studies.md](references/case-studies.md)(何时读取: 需要参考实战案例对标当前场景时读取)
+- 参考: 见 [references/wind-data-mapping.md](references/wind-data-mapping.md)(何时读取: Wind自动填充模式下读取字段映射表，将输入模板各字段映射到Wind MCP工具调用)
 
 ## 注意事项
-- 所有评分以用户提供的盘中实时数据为准，不自行假设数据
-- 优先使用评分脚本确保计算一致性，再结合评分细则进行人工解读
+- Wind数据调用受每日积分限制(1000积分)，优先调用核心字段(行情+资金流+技术指标)，分钟级数据按需调用
+- 若Wind不可用或积分不足，自动回退到用户手动填空模式并提示
+- 所有评分以盘中实时数据为准，不自行假设数据
+- 优先使用评分脚本确保计算一致性，再结合评分细则进行解读
 - 严格遵循评分细则中的得分规则，避免主观偏差
-- 若用户未提供某项数据，标注"数据缺失"并说明该项无法评分
-- 本报告仅为技术推演，不构成投资建议，每次输出必须附带风险声明
+- 若某项数据缺失，标注"数据缺失"并说明该项无法评分
+- 每次输出必须附带风险声明
 - 分数越高代表风险越大，>7分必须明确警告极危形态
-- 遇到与案例库中相似的场景时，参考案例的解读思路但基于实际数据独立评分
+- 具体Wind工具参数以wind-mcp-skill/SKILL.md为准，wind-data-mapping.md仅为映射参考
